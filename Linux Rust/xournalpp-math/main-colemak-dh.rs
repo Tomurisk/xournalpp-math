@@ -1,8 +1,7 @@
 use std::error::Error;
 use std::fs::OpenOptions;
-use std::io::Write;
 use std::os::unix::io::AsRawFd;
-use std::process::{Command, Stdio};
+use std::process::Command;
 use std::thread;
 use std::time::Duration;
 use x11rb::connection::Connection;
@@ -56,7 +55,7 @@ const KEY_PGDN: u8 = 117;
 const KEY_INS: u8 = 118;
 const KEY_DEL: u8 = 119;
 
-// === X11 KEYSYM REIKŠMĖS ===
+// === X11 KEYSYM REIKŠMĖS (BE XMODMAP) ===
 const XK_PRINT: u32 = 0xFF61;
 const XK_SYS_REQ: u32 = 0xFF15;
 const XK_F13: u32 = 0xFFCA;
@@ -87,51 +86,13 @@ fn set_print_as_f13(conn: &RustConnection, enable: bool) -> Result<(), Box<dyn E
     if enable {
         let syms = [XK_F13, XK_F13, XK_F13, XK_F13];
         conn.change_keyboard_mapping(1, KEY_PRINT, 4, &syms)?;
-        apply_xkb_print_override(true);
     } else {
         let syms = [XK_PRINT, XK_SYS_REQ, XK_PRINT, XK_SYS_REQ];
         conn.change_keyboard_mapping(1, KEY_PRINT, 4, &syms)?;
-        apply_xkb_print_override(false);
     }
     conn.flush()?;
     thread::sleep(Duration::from_millis(20));
     Ok(())
-}
-
-fn apply_xkb_print_override(disable_print: bool) {
-    let display = std::env::var("DISPLAY").unwrap_or_else(|_| ":0".to_string());
-    let xkb_map = if disable_print {
-        r#"xkb_keymap {
-            xkb_keycodes { include "evdev+aliases(qwerty)" };
-            xkb_types { include "complete" };
-            xkb_compat { include "complete" };
-            xkb_symbols {
-                replace key <PRSC> { [ F13, F13 ] };
-            };
-        };"#
-    } else {
-        r#"xkb_keymap {
-            xkb_keycodes { include "evdev+aliases(qwerty)" };
-            xkb_types { include "complete" };
-            xkb_compat { include "complete" };
-            xkb_symbols {
-                replace key <PRSC> { [ Print, Sys_Req ] };
-            };
-        };"#
-    };
-
-    if let Ok(mut child) = Command::new("xkbcomp")
-        .args(["-w", "0", "-", &display])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-    {
-        if let Some(mut stdin) = child.stdin.take() {
-            let _ = stdin.write_all(xkb_map.as_bytes());
-        }
-        let _ = child.wait();
-    }
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
@@ -212,7 +173,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 conn.flush()?;
             }
 
-            x11rb::protocol::Event::KeyPress(ev) => {
+            x11rb::protocol::Event::KeyRelease(ev) => {
                 let is_ctrl = ev.state.contains(KeyButMask::CONTROL);
                 let is_shift = ev.state.contains(KeyButMask::SHIFT);
 
@@ -304,14 +265,7 @@ fn send_arrow_passthrough(
     send_combo(conn, send_mods, key)?;
 
     for &mask in &lock_masks {
-        let _ = conn.grab_key(
-            false,
-            root,
-            grab_mod | mask,
-            key,
-            GrabMode::ASYNC,
-            GrabMode::ASYNC,
-        );
+        let _ = conn.grab_key(false, root, grab_mod | mask, key, GrabMode::ASYNC, GrabMode::ASYNC);
     }
     conn.flush()?;
     Ok(())
