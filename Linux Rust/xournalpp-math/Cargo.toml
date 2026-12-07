@@ -1,0 +1,8 @@
+[package]
+name = "xournalpp-math"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+x11rb = { version = "0.14", features = ["xtest", "xkb"] }
+libc = "0.2"
