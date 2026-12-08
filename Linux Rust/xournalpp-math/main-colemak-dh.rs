@@ -25,9 +25,10 @@ const KEY_T: u8 = 41;
 const KEY_Y: u8 = 32;
 const KEY_O: u8 = 47;
 const KEY_P: u8 = 27;
+const KEY_A: u8 = 38;
+const KEY_S: u8 = 40;
 const KEY_D: u8 = 55;
 const KEY_L: u8 = 30;
-const KEY_N: u8 = 44;
 const KEY_Z: u8 = 52;
 const KEY_C: u8 = 54;
 const KEY_V: u8 = 56;
@@ -40,6 +41,7 @@ const KEY_F3: u8 = 69;
 const KEY_F4: u8 = 70;
 const KEY_F5: u8 = 71;
 const KEY_F6: u8 = 72;
+const KEY_F8: u8 = 74;
 const KEY_F9: u8 = 75;
 const KEY_F10: u8 = 76;
 const KEY_F11: u8 = 95;
@@ -278,6 +280,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                     (KEY_F4, false, false) => send_combo(&conn, &[KEY_CTRL_L], KEY_EQUAL),
                     (KEY_F5, false, false) => send_combo(&conn, &[KEY_CTRL_L], KEY_L),
                     (KEY_F6, false, false) => send_combo(&conn, &[KEY_CTRL_L, KEY_SHIFT_L], KEY_L),
+                    (KEY_F8, false, false) => send_combo(&conn, &[KEY_ALT_L], KEY_A),
 
                     (KEY_F9, false, false) => {
                         let _ = Command::new("screengrab").arg("-r").spawn();
@@ -298,7 +301,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                         send_combo(&conn, &[KEY_CTRL_L, KEY_SHIFT_L], KEY_T)
                     }
                     (KEY_HOME, false, false) => send_combo(&conn, &[KEY_CTRL_L], KEY_6),
-                    (KEY_END, false, false) => send_combo(&conn, &[KEY_CTRL_L, KEY_SHIFT_L], KEY_N),
+                    (KEY_END, false, false) => send_combo(&conn, &[KEY_ALT_L], KEY_S),
                     (KEY_PGUP, false, false) => {
                         send_combo(&conn, &[KEY_CTRL_L, KEY_SHIFT_L], KEY_R)
                     }
@@ -400,6 +403,7 @@ fn update_grab_state(
         KEY_F4,
         KEY_F5,
         KEY_F6,
+        KEY_F8,
         KEY_F9,
         KEY_F10,
         KEY_F11,

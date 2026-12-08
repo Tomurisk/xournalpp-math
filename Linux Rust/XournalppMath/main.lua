@@ -1,7 +1,7 @@
 -- ==========================================
 -- SETTINGS (change these values as needed)
 -- ==========================================
-local TARGET_ZOOM = 100 -- Desired zoom level in percent (e.g., 100, 120, 150)
+local TARGET_ZOOM = 120 -- Desired zoom level in percent (e.g., 100, 120, 150)
 local DELAY_MS = 300    -- Startup delay in milliseconds
 local WACOM_DEVICE = "Wacom Intuos BT M Pen stylus"
 local WACOM_AREA = "1053x921+507+107" -- Format: WidthxHeight+OffsetX+OffsetY
@@ -61,12 +61,12 @@ function initUi()
   app.registerUi({
     ["menu"] = "Set Zoom to " .. TARGET_ZOOM .. "%",
     ["callback"] = "applyZoom",
-    ["accelerator"] = "<Alt>1"
+    ["accelerator"] = "<Alt>z"
   })
 
   app.registerUi({
     ["menu"] = "Toggle Wacom Area",
     ["callback"] = "toggleWacomArea",
-    ["accelerator"] = "<Control><Shift>n"
+    ["accelerator"] = "<Alt>a"
   })
 end
