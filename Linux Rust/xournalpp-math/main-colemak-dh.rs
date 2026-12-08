@@ -151,15 +151,38 @@ fn connect_x11() -> Result<(RustConnection, usize), Box<dyn Error>> {
 }
 
 fn set_print_as_f13(conn: &RustConnection, enable: bool) -> Result<(), Box<dyn Error>> {
-    if enable {
+    let current = conn.get_keyboard_mapping(KEY_PRINT, 1)?.reply()?;
+    let is_currently_f13 = current.keysyms.first() == Some(&XK_F13);
+
+    if enable && !is_currently_f13 {
         let syms = [XK_F13, XK_F13, XK_F13, XK_F13];
         conn.change_keyboard_mapping(1, KEY_PRINT, 4, &syms)?;
-    } else {
+        conn.flush()?;
+        // Leidžiame Openbox sureaguoti į MappingNotify ir atlaisvinti Print klavišą
+        thread::sleep(Duration::from_millis(30));
+    } else if !enable && is_currently_f13 {
         let syms = [XK_PRINT, XK_SYS_REQ, XK_PRINT, XK_SYS_REQ];
         conn.change_keyboard_mapping(1, KEY_PRINT, 4, &syms)?;
+        conn.flush()?;
+        thread::sleep(Duration::from_millis(15));
     }
-    conn.flush()?;
-    thread::sleep(Duration::from_millis(15));
+    Ok(())
+}
+
+fn regrab_print_key(conn: &RustConnection, root: Window) -> Result<(), Box<dyn Error>> {
+    let lock_masks = [
+        ModMask::from(0u16),
+        ModMask::M2,
+        ModMask::LOCK,
+        ModMask::M2 | ModMask::LOCK,
+    ];
+
+    for &mask in &lock_masks {
+        for &key in &[KEY_PRINT, KEY_PRINT_ALT] {
+            let _ = conn.ungrab_key(key, root, mask);
+            let _ = conn.grab_key(false, root, mask, key, GrabMode::ASYNC, GrabMode::ASYNC);
+        }
+    }
     Ok(())
 }
 
@@ -262,6 +285,14 @@ fn main() -> Result<(), Box<dyn Error>> {
             x11rb::protocol::Event::PropertyNotify(ev) if ev.atom == atoms.net_active_window => {
                 update_grab_state(&conn, root, &atoms, &mut is_grabbed)?;
                 conn.flush()?;
+            }
+
+            x11rb::protocol::Event::MappingNotify(ev) => {
+                if ev.request == Mapping::KEYBOARD && is_grabbed {
+                    set_print_as_f13(&conn, true)?;
+                    regrab_print_key(&conn, root)?;
+                    conn.flush()?;
+                }
             }
 
             x11rb::protocol::Event::KeyRelease(ev) => {
@@ -425,63 +456,68 @@ fn update_grab_state(
 
     let xpp_active = is_xournal_active(conn, root, atoms).unwrap_or(false);
 
-    if xpp_active && !*is_grabbed {
+    if xpp_active {
         set_print_as_f13(conn, true)?;
 
-        for &mask in &lock_masks {
-            for &key in &simple_keys {
-                conn.grab_key(false, root, mask, key, GrabMode::ASYNC, GrabMode::ASYNC)?;
+        if !*is_grabbed {
+            for &mask in &lock_masks {
+                for &key in &simple_keys {
+                    conn.grab_key(false, root, mask, key, GrabMode::ASYNC, GrabMode::ASYNC)?;
+                }
+                conn.grab_key(
+                    false,
+                    root,
+                    ModMask::SHIFT | mask,
+                    KEY_LEFT,
+                    GrabMode::ASYNC,
+                    GrabMode::ASYNC,
+                )?;
+                conn.grab_key(
+                    false,
+                    root,
+                    ModMask::SHIFT | mask,
+                    KEY_RIGHT,
+                    GrabMode::ASYNC,
+                    GrabMode::ASYNC,
+                )?;
+                conn.grab_key(
+                    false,
+                    root,
+                    ModMask::CONTROL | mask,
+                    KEY_LEFT,
+                    GrabMode::ASYNC,
+                    GrabMode::ASYNC,
+                )?;
+                conn.grab_key(
+                    false,
+                    root,
+                    ModMask::CONTROL | mask,
+                    KEY_RIGHT,
+                    GrabMode::ASYNC,
+                    GrabMode::ASYNC,
+                )?;
             }
-            conn.grab_key(
-                false,
-                root,
-                ModMask::SHIFT | mask,
-                KEY_LEFT,
-                GrabMode::ASYNC,
-                GrabMode::ASYNC,
-            )?;
-            conn.grab_key(
-                false,
-                root,
-                ModMask::SHIFT | mask,
-                KEY_RIGHT,
-                GrabMode::ASYNC,
-                GrabMode::ASYNC,
-            )?;
-            conn.grab_key(
-                false,
-                root,
-                ModMask::CONTROL | mask,
-                KEY_LEFT,
-                GrabMode::ASYNC,
-                GrabMode::ASYNC,
-            )?;
-            conn.grab_key(
-                false,
-                root,
-                ModMask::CONTROL | mask,
-                KEY_RIGHT,
-                GrabMode::ASYNC,
-                GrabMode::ASYNC,
-            )?;
+            *is_grabbed = true;
+        } else {
+            regrab_print_key(conn, root)?;
+        }
+    } else {
+        if *is_grabbed {
+            for &mask in &lock_masks {
+                for &key in &simple_keys {
+                    let _ = conn.ungrab_key(key, root, mask);
+                }
+                let _ = conn.ungrab_key(KEY_LEFT, root, ModMask::SHIFT | mask);
+                let _ = conn.ungrab_key(KEY_RIGHT, root, ModMask::SHIFT | mask);
+                let _ = conn.ungrab_key(KEY_LEFT, root, ModMask::CONTROL | mask);
+                let _ = conn.ungrab_key(KEY_RIGHT, root, ModMask::CONTROL | mask);
+            }
+
+            release_all_modifiers(conn);
+            *is_grabbed = false;
         }
 
-        *is_grabbed = true;
-    } else if !xpp_active && *is_grabbed {
-        for &mask in &lock_masks {
-            for &key in &simple_keys {
-                let _ = conn.ungrab_key(key, root, mask);
-            }
-            let _ = conn.ungrab_key(KEY_LEFT, root, ModMask::SHIFT | mask);
-            let _ = conn.ungrab_key(KEY_RIGHT, root, ModMask::SHIFT | mask);
-            let _ = conn.ungrab_key(KEY_LEFT, root, ModMask::CONTROL | mask);
-            let _ = conn.ungrab_key(KEY_RIGHT, root, ModMask::CONTROL | mask);
-        }
-
-        release_all_modifiers(conn);
         set_print_as_f13(conn, false)?;
-
-        *is_grabbed = false;
     }
 
     Ok(())
