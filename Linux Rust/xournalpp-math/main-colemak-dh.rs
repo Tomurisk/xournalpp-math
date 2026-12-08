@@ -1,6 +1,7 @@
 use std::error::Error;
-use std::fs::OpenOptions;
+use std::fs::{self, OpenOptions};
 use std::os::unix::io::AsRawFd;
+use std::path::PathBuf;
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -26,6 +27,7 @@ const KEY_O: u8 = 47;
 const KEY_P: u8 = 27;
 const KEY_D: u8 = 55;
 const KEY_L: u8 = 30;
+const KEY_N: u8 = 44;
 const KEY_Z: u8 = 52;
 const KEY_C: u8 = 54;
 const KEY_V: u8 = 56;
@@ -52,6 +54,7 @@ const KEY_UP: u8 = 111;
 const KEY_PGUP: u8 = 112;
 const KEY_LEFT: u8 = 113;
 const KEY_RIGHT: u8 = 114;
+const KEY_END: u8 = 115;
 const KEY_DOWN: u8 = 116;
 const KEY_PGDN: u8 = 117;
 const KEY_INS: u8 = 118;
@@ -68,7 +71,7 @@ struct Atoms {
 }
 
 /// Automatinis sargas: užtikrina, kad bet kokiu atveju (net ir įvykus klaidai)
-/// klaviatūra būtų atstatyta į pradinę būseną.
+/// klaviatūra ir Wacom būtų atstatyti į pradinę būseną.
 struct CleanupGuard<'a> {
     conn: &'a RustConnection,
 }
@@ -77,6 +80,46 @@ impl<'a> Drop for CleanupGuard<'a> {
     fn drop(&mut self) {
         release_all_modifiers(self.conn);
         let _ = set_print_as_f13(self.conn, false);
+        reset_wacom_to_desktop();
+    }
+}
+
+fn read_wacom_device_from_plugin_lua() -> Option<String> {
+    let home = std::env::var("HOME").ok()?;
+    let mut path = PathBuf::from(home);
+    path.push(".config/xournalpp/plugins/XournalppMath/main.lua");
+
+    let content = fs::read_to_string(path).ok()?;
+    let mut device: Option<String> = None;
+    let mut area: Option<String> = None;
+
+    for raw_line in content.lines() {
+        let line = raw_line.trim();
+        if line.starts_with("--") {
+            continue;
+        }
+        let line = line.split("--").next().unwrap_or("").trim();
+        let line = line.strip_prefix("local ").unwrap_or(line).trim();
+
+        if let Some((key, val)) = line.split_once('=') {
+            let cleaned = val.trim().trim_matches('"').trim_matches('\'').trim();
+            match key.trim() {
+                "WACOM_DEVICE" if !cleaned.is_empty() => device = Some(cleaned.to_string()),
+                "WACOM_AREA" if !cleaned.is_empty() => area = Some(cleaned.to_string()),
+                _ => {}
+            }
+        }
+    }
+
+    area?;
+    device
+}
+
+fn reset_wacom_to_desktop() {
+    if let Some(device) = read_wacom_device_from_plugin_lua() {
+        let _ = Command::new("xsetwacom")
+            .args(["--set", &device, "MapToOutput", "desktop"])
+            .status();
     }
 }
 
@@ -171,6 +214,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                         release_all_modifiers(&conn);
                         let _ = set_print_as_f13(&conn, false);
                     }
+                    reset_wacom_to_desktop();
                     std::process::exit(0);
                 }
             }
@@ -254,6 +298,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                         send_combo(&conn, &[KEY_CTRL_L, KEY_SHIFT_L], KEY_T)
                     }
                     (KEY_HOME, false, false) => send_combo(&conn, &[KEY_CTRL_L], KEY_6),
+                    (KEY_END, false, false) => send_combo(&conn, &[KEY_CTRL_L, KEY_SHIFT_L], KEY_N),
                     (KEY_PGUP, false, false) => {
                         send_combo(&conn, &[KEY_CTRL_L, KEY_SHIFT_L], KEY_R)
                     }
@@ -323,7 +368,14 @@ fn send_arrow_passthrough(
     let combo_res = send_combo(conn, send_mods, key);
 
     for &mask in &lock_masks {
-        let _ = conn.grab_key(false, root, grab_mod | mask, key, GrabMode::ASYNC, GrabMode::ASYNC);
+        let _ = conn.grab_key(
+            false,
+            root,
+            grab_mod | mask,
+            key,
+            GrabMode::ASYNC,
+            GrabMode::ASYNC,
+        );
     }
     conn.flush()?;
 
@@ -344,9 +396,27 @@ fn update_grab_state(
     ];
 
     let simple_keys = [
-        KEY_F3, KEY_F4, KEY_F5, KEY_F6, KEY_F9, KEY_F10, KEY_F11, KEY_F12, KEY_PRINT,
-        KEY_PRINT_ALT, KEY_SCROLL, KEY_PAUSE, KEY_INS, KEY_HOME, KEY_PGUP, KEY_PGDN, KEY_UP,
-        KEY_DOWN, KEY_LEFT, KEY_RIGHT,
+        KEY_F3,
+        KEY_F4,
+        KEY_F5,
+        KEY_F6,
+        KEY_F9,
+        KEY_F10,
+        KEY_F11,
+        KEY_F12,
+        KEY_PRINT,
+        KEY_PRINT_ALT,
+        KEY_SCROLL,
+        KEY_PAUSE,
+        KEY_INS,
+        KEY_HOME,
+        KEY_END,
+        KEY_PGUP,
+        KEY_PGDN,
+        KEY_UP,
+        KEY_DOWN,
+        KEY_LEFT,
+        KEY_RIGHT,
     ];
 
     let xpp_active = is_xournal_active(conn, root, atoms).unwrap_or(false);
