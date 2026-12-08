@@ -51,8 +51,6 @@ const KEY_F10: u8 = 76;
 const KEY_F11: u8 = 95;
 const KEY_F12: u8 = 96;
 
-const KEY_PRINT: u8 = 107;
-const KEY_PRINT_ALT: u8 = 218;
 const KEY_SCROLL: u8 = 78;
 const KEY_PAUSE: u8 = 127;
 const KEY_HOME: u8 = 110;
@@ -65,11 +63,6 @@ const KEY_DOWN: u8 = 116;
 const KEY_PGDN: u8 = 117;
 const KEY_INS: u8 = 118;
 const KEY_DEL: u8 = 119;
-
-// === X11 KEYSYM REIKŠMĖS (BE XMODMAP) ===
-const XK_PRINT: u32 = 0xFF61;
-const XK_SYS_REQ: u32 = 0xFF15;
-const XK_F13: u32 = 0xFFCA;
 
 struct Atoms {
     net_active_window: Atom,
@@ -85,7 +78,6 @@ struct CleanupGuard<'a> {
 impl<'a> Drop for CleanupGuard<'a> {
     fn drop(&mut self) {
         release_all_modifiers(self.conn);
-        let _ = set_print_as_f13(self.conn, false);
         reset_wacom_to_desktop();
     }
 }
@@ -154,42 +146,6 @@ fn connect_x11() -> Result<(RustConnection, usize), Box<dyn Error>> {
     .into())
 }
 
-fn set_print_as_f13(conn: &RustConnection, enable: bool) -> Result<(), Box<dyn Error>> {
-    let current = conn.get_keyboard_mapping(KEY_PRINT, 1)?.reply()?;
-    let is_currently_f13 = current.keysyms.first() == Some(&XK_F13);
-
-    if enable && !is_currently_f13 {
-        let syms = [XK_F13, XK_F13, XK_F13, XK_F13];
-        conn.change_keyboard_mapping(1, KEY_PRINT, 4, &syms)?;
-        conn.flush()?;
-        // Leidžiame Openbox sureaguoti į MappingNotify ir atlaisvinti Print klavišą
-        thread::sleep(Duration::from_millis(30));
-    } else if !enable && is_currently_f13 {
-        let syms = [XK_PRINT, XK_SYS_REQ, XK_PRINT, XK_SYS_REQ];
-        conn.change_keyboard_mapping(1, KEY_PRINT, 4, &syms)?;
-        conn.flush()?;
-        thread::sleep(Duration::from_millis(15));
-    }
-    Ok(())
-}
-
-fn regrab_print_key(conn: &RustConnection, root: Window) -> Result<(), Box<dyn Error>> {
-    let lock_masks = [
-        ModMask::from(0u16),
-        ModMask::M2,
-        ModMask::LOCK,
-        ModMask::M2 | ModMask::LOCK,
-    ];
-
-    for &mask in &lock_masks {
-        for &key in &[KEY_PRINT, KEY_PRINT_ALT] {
-            let _ = conn.ungrab_key(key, root, mask);
-            let _ = conn.grab_key(false, root, mask, key, GrabMode::ASYNC, GrabMode::ASYNC);
-        }
-    }
-    Ok(())
-}
-
 fn main() -> Result<(), Box<dyn Error>> {
     let lock_path = match std::env::var("XDG_RUNTIME_DIR") {
         Ok(runtime_dir) => format!("{}/xournalpp-math.lock", runtime_dir),
@@ -241,7 +197,6 @@ fn main() -> Result<(), Box<dyn Error>> {
 
                     if let Ok((conn, _)) = connect_x11() {
                         release_all_modifiers(&conn);
-                        let _ = set_print_as_f13(&conn, false);
                     }
                     reset_wacom_to_desktop();
                     std::process::exit(0);
@@ -291,14 +246,6 @@ fn main() -> Result<(), Box<dyn Error>> {
                 conn.flush()?;
             }
 
-            x11rb::protocol::Event::MappingNotify(ev) => {
-                if ev.request == Mapping::KEYBOARD && is_grabbed {
-                    set_print_as_f13(&conn, true)?;
-                    regrab_print_key(&conn, root)?;
-                    conn.flush()?;
-                }
-            }
-
             x11rb::protocol::Event::KeyRelease(ev) => {
                 if should_exit.load(Ordering::SeqCst) {
                     break;
@@ -316,29 +263,25 @@ fn main() -> Result<(), Box<dyn Error>> {
                     (KEY_F5, false, false) => send_combo(&conn, &[KEY_CTRL_L], KEY_L),
                     (KEY_F6, false, false) => send_combo(&conn, &[KEY_CTRL_L, KEY_SHIFT_L], KEY_L),
                     (KEY_F8, false, false) => send_combo(&conn, &[KEY_ALT_L], KEY_A),
-                    (KEY_F9, false, false) => {
-                        let _ = Command::new("screengrab").arg("-r").spawn();
-                        Ok(())
-                    }
+                    (KEY_F9, false, false) => send_combo(&conn, &[KEY_ALT_L], KEY_S),
                     (KEY_F10, false, false) => send_combo(&conn, &[KEY_CTRL_L, KEY_SHIFT_L], KEY_O),
                     (KEY_F11, false, false) => send_combo(&conn, &[KEY_CTRL_L], KEY_V),
                     (KEY_F12, false, false) => send_combo(&conn, &[KEY_ALT_L], KEY_C),
 
-                    (KEY_PRINT | KEY_PRINT_ALT, false, false) => {
+                    (KEY_SCROLL, false, false) => {
                         send_combo(&conn, &[KEY_CTRL_L, KEY_SHIFT_L], KEY_P)
                     }
-                    (KEY_SCROLL, false, false) => {
+                    (KEY_PAUSE, false, false) => {
                         send_combo(&conn, &[KEY_CTRL_L, KEY_SHIFT_L], KEY_E)
                     }
-                    (KEY_PAUSE, false, false) => send_combo(&conn, &[KEY_CTRL_L], KEY_D),
                     (KEY_INS, false, false) => {
                         send_combo(&conn, &[KEY_CTRL_L, KEY_SHIFT_L], KEY_T)
                     }
                     (KEY_HOME, false, false) => send_combo(&conn, &[KEY_CTRL_L], KEY_7),
-                    (KEY_END, false, false) => send_combo(&conn, &[KEY_ALT_L], KEY_S),
-                    (KEY_PGUP, false, false) => {
+                    (KEY_END, false, false) => {
                         send_combo(&conn, &[KEY_CTRL_L, KEY_SHIFT_L], KEY_R)
                     }
+                    (KEY_PGUP, false, false) => send_combo(&conn, &[KEY_CTRL_L], KEY_D),
                     (KEY_PGDN, false, false) => {
                         send_combo(&conn, &[KEY_CTRL_L, KEY_SHIFT_L], KEY_DEL)
                     }
@@ -350,38 +293,35 @@ fn main() -> Result<(), Box<dyn Error>> {
 
                     (KEY_HOME, false, true) => send_combo_no_shift(&conn, &[KEY_CTRL_L], KEY_1),
                     (KEY_LEFT, false, true) => {
-                        send_combo_no_shift(&conn, &[KEY_CTRL_L, KEY_SHIFT_L], KEY_4)
-                    }
-                    (KEY_RIGHT, false, true) => send_combo_no_shift(&conn, &[KEY_CTRL_L], KEY_5),
-                    (KEY_UP, false, true) => send_combo_no_shift(&conn, &[KEY_CTRL_L], KEY_6),
+                    send_combo_no_shift(&conn, &[KEY_CTRL_L, KEY_SHIFT_L], KEY_4)
+                }
+                (KEY_RIGHT, false, true) => send_combo_no_shift(&conn, &[KEY_CTRL_L], KEY_5),
+                (KEY_UP, false, true) => send_combo_no_shift(&conn, &[KEY_CTRL_L], KEY_6),
+                (KEY_LEFT, true, false) => send_arrow_passthrough(
+                    &conn,
+                    root,
+                    ModMask::CONTROL,
+                    KEY_LEFT,
+                    &[KEY_CTRL_L],
+                ),
+                (KEY_RIGHT, true, false) => send_arrow_passthrough(
+                    &conn,
+                    root,
+                    ModMask::CONTROL,
+                    KEY_RIGHT,
+                    &[KEY_CTRL_L],
+                ),
+                _ => Ok(()),
+            };
 
-                    (KEY_LEFT, true, false) => send_arrow_passthrough(
-                        &conn,
-                        root,
-                        ModMask::CONTROL,
-                        KEY_LEFT,
-                        &[KEY_CTRL_L],
-                    ),
-                    (KEY_RIGHT, true, false) => send_arrow_passthrough(
-                        &conn,
-                        root,
-                        ModMask::CONTROL,
-                        KEY_RIGHT,
-                        &[KEY_CTRL_L],
-                    ),
-
-                    _ => Ok(()),
-                };
-
-                is_sending.store(false, Ordering::SeqCst);
-                res?;
-            }
-
-            _ => {}
+            is_sending.store(false, Ordering::SeqCst);
+            res?;
         }
+        _ => {}
     }
+}
 
-    Ok(())
+Ok(())
 }
 
 fn send_arrow_passthrough(
@@ -443,8 +383,6 @@ fn update_grab_state(
         KEY_F10,
         KEY_F11,
         KEY_F12,
-        KEY_PRINT,
-        KEY_PRINT_ALT,
         KEY_SCROLL,
         KEY_PAUSE,
         KEY_INS,
@@ -463,8 +401,6 @@ fn update_grab_state(
     let xpp_active = is_xournal_active(conn, root, atoms).unwrap_or(false);
 
     if xpp_active {
-        set_print_as_f13(conn, true)?;
-
         if !*is_grabbed {
             for &mask in &lock_masks {
                 for &key in &simple_keys {
@@ -498,27 +434,21 @@ fn update_grab_state(
                 )?;
             }
             *is_grabbed = true;
-        } else {
-            regrab_print_key(conn, root)?;
         }
-    } else {
-        if *is_grabbed {
-            for &mask in &lock_masks {
-                for &key in &simple_keys {
-                    let _ = conn.ungrab_key(key, root, mask);
-                }
-                for &key in &shift_keys {
-                    let _ = conn.ungrab_key(key, root, ModMask::SHIFT | mask);
-                }
-                let _ = conn.ungrab_key(KEY_LEFT, root, ModMask::CONTROL | mask);
-                let _ = conn.ungrab_key(KEY_RIGHT, root, ModMask::CONTROL | mask);
+    } else if *is_grabbed {
+        for &mask in &lock_masks {
+            for &key in &simple_keys {
+                let _ = conn.ungrab_key(key, root, mask);
             }
-
-            release_all_modifiers(conn);
-            *is_grabbed = false;
+            for &key in &shift_keys {
+                let _ = conn.ungrab_key(key, root, ModMask::SHIFT | mask);
+            }
+            let _ = conn.ungrab_key(KEY_LEFT, root, ModMask::CONTROL | mask);
+            let _ = conn.ungrab_key(KEY_RIGHT, root, ModMask::CONTROL | mask);
         }
 
-        set_print_as_f13(conn, false)?;
+        release_all_modifiers(conn);
+        *is_grabbed = false;
     }
 
     Ok(())
