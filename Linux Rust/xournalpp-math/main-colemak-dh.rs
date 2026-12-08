@@ -13,9 +13,13 @@ use x11rb::protocol::xtest::ConnectionExt as XTestExt;
 use x11rb::rust_connection::RustConnection;
 
 // === X11 KEYCODE REIKŠMĖS (COLEMAK-DH ORTHO) ===
+const KEY_1: u8 = 10;
 const KEY_2: u8 = 11;
 const KEY_3: u8 = 12;
+const KEY_4: u8 = 13;
+const KEY_5: u8 = 14;
 const KEY_6: u8 = 15;
+const KEY_7: u8 = 16;
 const KEY_MINUS: u8 = 20;
 const KEY_EQUAL: u8 = 21;
 
@@ -312,7 +316,6 @@ fn main() -> Result<(), Box<dyn Error>> {
                     (KEY_F5, false, false) => send_combo(&conn, &[KEY_CTRL_L], KEY_L),
                     (KEY_F6, false, false) => send_combo(&conn, &[KEY_CTRL_L, KEY_SHIFT_L], KEY_L),
                     (KEY_F8, false, false) => send_combo(&conn, &[KEY_ALT_L], KEY_A),
-
                     (KEY_F9, false, false) => {
                         let _ = Command::new("screengrab").arg("-r").spawn();
                         Ok(())
@@ -331,7 +334,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                     (KEY_INS, false, false) => {
                         send_combo(&conn, &[KEY_CTRL_L, KEY_SHIFT_L], KEY_T)
                     }
-                    (KEY_HOME, false, false) => send_combo(&conn, &[KEY_CTRL_L], KEY_6),
+                    (KEY_HOME, false, false) => send_combo(&conn, &[KEY_CTRL_L], KEY_7),
                     (KEY_END, false, false) => send_combo(&conn, &[KEY_ALT_L], KEY_S),
                     (KEY_PGUP, false, false) => {
                         send_combo(&conn, &[KEY_CTRL_L, KEY_SHIFT_L], KEY_R)
@@ -345,12 +348,13 @@ fn main() -> Result<(), Box<dyn Error>> {
                     (KEY_LEFT, false, false) => send_combo(&conn, &[KEY_CTRL_L], KEY_Z),
                     (KEY_RIGHT, false, false) => send_combo(&conn, &[KEY_CTRL_L], KEY_Y),
 
+                    (KEY_HOME, false, true) => send_combo_no_shift(&conn, &[KEY_CTRL_L], KEY_1),
                     (KEY_LEFT, false, true) => {
-                        send_arrow_passthrough(&conn, root, ModMask::SHIFT, KEY_LEFT, &[])
+                        send_combo_no_shift(&conn, &[KEY_CTRL_L, KEY_SHIFT_L], KEY_4)
                     }
-                    (KEY_RIGHT, false, true) => {
-                        send_arrow_passthrough(&conn, root, ModMask::SHIFT, KEY_RIGHT, &[])
-                    }
+                    (KEY_RIGHT, false, true) => send_combo_no_shift(&conn, &[KEY_CTRL_L], KEY_5),
+                    (KEY_UP, false, true) => send_combo_no_shift(&conn, &[KEY_CTRL_L], KEY_6),
+
                     (KEY_LEFT, true, false) => send_arrow_passthrough(
                         &conn,
                         root,
@@ -454,6 +458,8 @@ fn update_grab_state(
         KEY_RIGHT,
     ];
 
+    let shift_keys = [KEY_HOME, KEY_LEFT, KEY_RIGHT, KEY_UP];
+
     let xpp_active = is_xournal_active(conn, root, atoms).unwrap_or(false);
 
     if xpp_active {
@@ -464,22 +470,16 @@ fn update_grab_state(
                 for &key in &simple_keys {
                     conn.grab_key(false, root, mask, key, GrabMode::ASYNC, GrabMode::ASYNC)?;
                 }
-                conn.grab_key(
-                    false,
-                    root,
-                    ModMask::SHIFT | mask,
-                    KEY_LEFT,
-                    GrabMode::ASYNC,
-                    GrabMode::ASYNC,
-                )?;
-                conn.grab_key(
-                    false,
-                    root,
-                    ModMask::SHIFT | mask,
-                    KEY_RIGHT,
-                    GrabMode::ASYNC,
-                    GrabMode::ASYNC,
-                )?;
+                for &key in &shift_keys {
+                    conn.grab_key(
+                        false,
+                        root,
+                        ModMask::SHIFT | mask,
+                        key,
+                        GrabMode::ASYNC,
+                        GrabMode::ASYNC,
+                    )?;
+                }
                 conn.grab_key(
                     false,
                     root,
@@ -507,8 +507,9 @@ fn update_grab_state(
                 for &key in &simple_keys {
                     let _ = conn.ungrab_key(key, root, mask);
                 }
-                let _ = conn.ungrab_key(KEY_LEFT, root, ModMask::SHIFT | mask);
-                let _ = conn.ungrab_key(KEY_RIGHT, root, ModMask::SHIFT | mask);
+                for &key in &shift_keys {
+                    let _ = conn.ungrab_key(key, root, ModMask::SHIFT | mask);
+                }
                 let _ = conn.ungrab_key(KEY_LEFT, root, ModMask::CONTROL | mask);
                 let _ = conn.ungrab_key(KEY_RIGHT, root, ModMask::CONTROL | mask);
             }
@@ -570,4 +571,24 @@ fn send_combo(conn: &RustConnection, modifiers: &[u8], keycode: u8) -> Result<()
     }
     conn.flush()?;
     Ok(())
+}
+
+fn send_combo_no_shift(
+    conn: &RustConnection,
+    modifiers: &[u8],
+    keycode: u8,
+) -> Result<(), Box<dyn Error>> {
+    // 1. Laikinai nuimame Shift, kad kombinacija išsiųstų švariai
+    conn.xtest_fake_input(KEY_RELEASE_EVENT, KEY_SHIFT_L, 0, x11rb::NONE, 0, 0, 0)?;
+    conn.flush()?;
+    thread::sleep(Duration::from_millis(12));
+
+    // 2. Išsiunčiame reikiamą kombinaciją (Ctrl+1, Ctrl+Shift+4, Ctrl+5 arba Ctrl+6)
+    let res = send_combo(conn, modifiers, keycode);
+
+    // 3. Grąžiname Shift būseną atgal, kad laikant Shift veiktų ir kiti paspaudimai
+    conn.xtest_fake_input(KEY_PRESS_EVENT, KEY_SHIFT_L, 0, x11rb::NONE, 0, 0, 0)?;
+    conn.flush()?;
+
+    res
 }
