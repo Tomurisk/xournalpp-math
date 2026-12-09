@@ -6,3 +6,4 @@ edition = "2021"
 [dependencies]
 x11rb = { version = "0.14", features = ["xtest", "xkb"] }
 libc = "0.2"
+ctrlc = { version = "3.5.4", features = ["termination"] }

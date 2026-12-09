@@ -146,6 +146,15 @@ fn connect_x11() -> Result<(RustConnection, usize), Box<dyn Error>> {
     .into())
 }
 
+/// Išsiunčia fiktyvų įvykį į X11 serverį, kad pažadintų blokuojantį `wait_for_event()` ciklą.
+fn wake_x11_loop(root: Window) {
+    if let Ok((conn, _)) = connect_x11() {
+        let event = ClientMessageEvent::new(32, root, AtomEnum::NONE, [0, 0, 0, 0, 0]);
+        let _ = conn.send_event(false, root, EventMask::PROPERTY_CHANGE, event);
+        let _ = conn.flush();
+    }
+}
+
 fn main() -> Result<(), Box<dyn Error>> {
     let lock_path = match std::env::var("XDG_RUNTIME_DIR") {
         Ok(runtime_dir) => format!("{}/xournalpp-math.lock", runtime_dir),
@@ -173,14 +182,30 @@ fn main() -> Result<(), Box<dyn Error>> {
         return Ok(());
     }
 
+    let (conn, screen_num) = connect_x11()?;
+    let _guard = CleanupGuard { conn: &conn };
+
+    let screen = &conn.setup().roots[screen_num];
+    let root = screen.root;
+
     // Gijų sinchronizacijos vėliavėlės
     let is_sending = Arc::new(AtomicBool::new(false));
     let should_exit = Arc::new(AtomicBool::new(false));
 
+    // 1. Ctrl+C (SIGINT) ir killall/pkill (SIGTERM) apdorojimas
+    let should_exit_ctrlc = Arc::clone(&should_exit);
+    let is_sending_ctrlc = Arc::clone(&is_sending);
+    ctrlc::set_handler(move || {
+        while is_sending_ctrlc.load(Ordering::SeqCst) {
+            thread::sleep(Duration::from_millis(10));
+        }
+        should_exit_ctrlc.store(true, Ordering::SeqCst);
+        wake_x11_loop(root);
+    })?;
+
+    // 2. Foninė gija tikrina, ar dar veikia xournalpp
     let is_sending_clone = Arc::clone(&is_sending);
     let should_exit_clone = Arc::clone(&should_exit);
-
-    // Foninė gija tikrina, ar dar veikia xournalpp
     thread::spawn(move || {
         thread::sleep(Duration::from_secs(3));
         loop {
@@ -188,28 +213,17 @@ fn main() -> Result<(), Box<dyn Error>> {
 
             if let Ok(output) = Command::new("pgrep").args(["-x", "xournalpp"]).output() {
                 if output.stdout.is_empty() {
-                    // Palaukia, kol pagrindinė gija baigs siųsti klavišų kombinaciją
                     while is_sending_clone.load(Ordering::SeqCst) {
                         thread::sleep(Duration::from_millis(10));
                     }
 
                     should_exit_clone.store(true, Ordering::SeqCst);
-
-                    if let Ok((conn, _)) = connect_x11() {
-                        release_all_modifiers(&conn);
-                    }
-                    reset_wacom_to_desktop();
-                    std::process::exit(0);
+                    wake_x11_loop(root);
+                    break;
                 }
             }
         }
     });
-
-    let (conn, screen_num) = connect_x11()?;
-    let _guard = CleanupGuard { conn: &conn };
-
-    let screen = &conn.setup().roots[screen_num];
-    let root = screen.root;
 
     let atoms = Atoms {
         net_active_window: conn
@@ -240,6 +254,10 @@ fn main() -> Result<(), Box<dyn Error>> {
 
         let event = conn.wait_for_event()?;
 
+        if should_exit.load(Ordering::SeqCst) {
+            break;
+        }
+
         match event {
             x11rb::protocol::Event::PropertyNotify(ev) if ev.atom == atoms.net_active_window => {
                 update_grab_state(&conn, root, &atoms, &mut is_grabbed)?;
@@ -247,10 +265,6 @@ fn main() -> Result<(), Box<dyn Error>> {
             }
 
             x11rb::protocol::Event::KeyRelease(ev) => {
-                if should_exit.load(Ordering::SeqCst) {
-                    break;
-                }
-
                 let is_ctrl = ev.state.contains(KeyButMask::CONTROL);
                 let is_shift = ev.state.contains(KeyButMask::SHIFT);
 
@@ -293,35 +307,41 @@ fn main() -> Result<(), Box<dyn Error>> {
 
                     (KEY_HOME, false, true) => send_combo_no_shift(&conn, &[KEY_CTRL_L], KEY_1),
                     (KEY_LEFT, false, true) => {
-                    send_combo_no_shift(&conn, &[KEY_CTRL_L, KEY_SHIFT_L], KEY_4)
-                }
-                (KEY_RIGHT, false, true) => send_combo_no_shift(&conn, &[KEY_CTRL_L], KEY_5),
-                (KEY_UP, false, true) => send_combo_no_shift(&conn, &[KEY_CTRL_L], KEY_6),
-                (KEY_LEFT, true, false) => send_arrow_passthrough(
-                    &conn,
-                    root,
-                    ModMask::CONTROL,
-                    KEY_LEFT,
-                    &[KEY_CTRL_L],
-                ),
-                (KEY_RIGHT, true, false) => send_arrow_passthrough(
-                    &conn,
-                    root,
-                    ModMask::CONTROL,
-                    KEY_RIGHT,
-                    &[KEY_CTRL_L],
-                ),
-                _ => Ok(()),
-            };
+                        send_combo_no_shift(&conn, &[KEY_CTRL_L, KEY_SHIFT_L], KEY_4)
+                    }
+                    (KEY_RIGHT, false, true) => send_combo_no_shift(&conn, &[KEY_CTRL_L], KEY_5),
+                    (KEY_UP, false, true) => send_combo_no_shift(&conn, &[KEY_CTRL_L], KEY_6),
+                    (KEY_LEFT, true, false) => send_arrow_passthrough(
+                        &conn,
+                        root,
+                        ModMask::CONTROL,
+                        KEY_LEFT,
+                        &[KEY_CTRL_L],
+                    ),
+                    (KEY_RIGHT, true, false) => send_arrow_passthrough(
+                        &conn,
+                        root,
+                        ModMask::CONTROL,
+                        KEY_RIGHT,
+                        &[KEY_CTRL_L],
+                    ),
+                    _ => Ok(()),
+                };
 
-            is_sending.store(false, Ordering::SeqCst);
-            res?;
+                is_sending.store(false, Ordering::SeqCst);
+                res?;
+            }
+            _ => {}
         }
-        _ => {}
     }
-}
 
-Ok(())
+    // Tvarkingai atlaisviname perimtus klavišus prieš išjungiant programą
+    if is_grabbed {
+        ungrab_all(&conn, root);
+        conn.flush()?;
+    }
+
+    Ok(())
 }
 
 fn send_arrow_passthrough(
@@ -360,12 +380,7 @@ fn send_arrow_passthrough(
     combo_res
 }
 
-fn update_grab_state(
-    conn: &RustConnection,
-    root: Window,
-    atoms: &Atoms,
-    is_grabbed: &mut bool,
-) -> Result<(), Box<dyn Error>> {
+fn get_grab_keys() -> ([u8; 20], [u8; 4], [ModMask; 4]) {
     let lock_masks = [
         ModMask::from(0u16),
         ModMask::M2,
@@ -374,30 +389,38 @@ fn update_grab_state(
     ];
 
     let simple_keys = [
-        KEY_F3,
-        KEY_F4,
-        KEY_F5,
-        KEY_F6,
-        KEY_F8,
-        KEY_F9,
-        KEY_F10,
-        KEY_F11,
-        KEY_F12,
-        KEY_SCROLL,
-        KEY_PAUSE,
-        KEY_INS,
-        KEY_HOME,
-        KEY_END,
-        KEY_PGUP,
-        KEY_PGDN,
-        KEY_UP,
-        KEY_DOWN,
-        KEY_LEFT,
+        KEY_F3, KEY_F4, KEY_F5, KEY_F6, KEY_F8, KEY_F9, KEY_F10, KEY_F11, KEY_F12, KEY_SCROLL,
+        KEY_PAUSE, KEY_INS, KEY_HOME, KEY_END, KEY_PGUP, KEY_PGDN, KEY_UP, KEY_DOWN, KEY_LEFT,
         KEY_RIGHT,
     ];
 
     let shift_keys = [KEY_HOME, KEY_LEFT, KEY_RIGHT, KEY_UP];
 
+    (simple_keys, shift_keys, lock_masks)
+}
+
+fn ungrab_all(conn: &RustConnection, root: Window) {
+    let (simple_keys, shift_keys, lock_masks) = get_grab_keys();
+
+    for &mask in &lock_masks {
+        for &key in &simple_keys {
+            let _ = conn.ungrab_key(key, root, mask);
+        }
+        for &key in &shift_keys {
+            let _ = conn.ungrab_key(key, root, ModMask::SHIFT | mask);
+        }
+        let _ = conn.ungrab_key(KEY_LEFT, root, ModMask::CONTROL | mask);
+        let _ = conn.ungrab_key(KEY_RIGHT, root, ModMask::CONTROL | mask);
+    }
+}
+
+fn update_grab_state(
+    conn: &RustConnection,
+    root: Window,
+    atoms: &Atoms,
+    is_grabbed: &mut bool,
+) -> Result<(), Box<dyn Error>> {
+    let (simple_keys, shift_keys, lock_masks) = get_grab_keys();
     let xpp_active = is_xournal_active(conn, root, atoms).unwrap_or(false);
 
     if xpp_active {
@@ -436,17 +459,7 @@ fn update_grab_state(
             *is_grabbed = true;
         }
     } else if *is_grabbed {
-        for &mask in &lock_masks {
-            for &key in &simple_keys {
-                let _ = conn.ungrab_key(key, root, mask);
-            }
-            for &key in &shift_keys {
-                let _ = conn.ungrab_key(key, root, ModMask::SHIFT | mask);
-            }
-            let _ = conn.ungrab_key(KEY_LEFT, root, ModMask::CONTROL | mask);
-            let _ = conn.ungrab_key(KEY_RIGHT, root, ModMask::CONTROL | mask);
-        }
-
+        ungrab_all(conn, root);
         release_all_modifiers(conn);
         *is_grabbed = false;
     }
