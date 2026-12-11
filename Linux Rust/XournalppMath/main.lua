@@ -2,7 +2,7 @@
 -- SETTINGS (change these values as needed)
 -- ==========================================
 local TARGET_ZOOM = 120 -- Desired zoom level in percent (e.g., 100, 120, 150)
-local DELAY_MS = 300    -- Startup delay in milliseconds
+local DELAY_MS = 600    -- Startup delay in milliseconds
 local WACOM_DEVICE = "Wacom Intuos BT M Pen stylus"
 local WACOM_AREA = "1053x921+507+107"   -- Format: WidthxHeight+OffsetX+OffsetY (empty = WACOM_DEFAULT)
 local WACOM_DEFAULT = "desktop"

@@ -283,10 +283,10 @@ fn main() -> Result<(), Box<dyn Error>> {
                     (KEY_F12, false, false) => send_combo(&conn, &[KEY_ALT_L], KEY_C),
 
                     (KEY_SCROLL, false, false) => {
-                        send_combo(&conn, &[KEY_CTRL_L, KEY_SHIFT_L], KEY_P)
+                        send_combo(&conn, &[KEY_CTRL_L, KEY_SHIFT_L], KEY_E)
                     }
                     (KEY_PAUSE, false, false) => {
-                        send_combo(&conn, &[KEY_CTRL_L, KEY_SHIFT_L], KEY_E)
+                        send_combo(&conn, &[KEY_CTRL_L, KEY_SHIFT_L], KEY_P)
                     }
                     (KEY_INS, false, false) => {
                         send_combo(&conn, &[KEY_CTRL_L, KEY_SHIFT_L], KEY_T)
